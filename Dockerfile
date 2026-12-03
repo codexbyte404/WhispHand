@@ -8,6 +8,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     WHISPHAND_MODE=demo \
     TOOL_MODE=simulated \
     BIND_HOST=0.0.0.0 \
+    GEMINI_MODEL=gemini-3.5-flash-lite \
     PORT=8080
 
 WORKDIR /app
@@ -16,7 +17,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ backend/
 COPY demo/ demo/
-COPY assets/ assets/
 
 RUN useradd --create-home --uid 10001 whisp
 USER whisp

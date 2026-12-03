@@ -154,7 +154,7 @@ def create_app(settings: Settings | None = None, transport: Transport | None = N
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
-        if path != "/healthz" and not sessions.host_allowed(request.headers.get("host")):
+        if path not in ("/healthz", "/health") and not sessions.host_allowed(request.headers.get("host")):
             resp: Response = _err(ApiError(403, "forbidden", "Request blocked"))
         elif request.method not in ("GET", "HEAD", "OPTIONS") and path.startswith("/api/") and not sessions.origin_allowed(request.headers.get("origin")):
             resp = _err(ApiError(403, "forbidden", "Request blocked"))
@@ -193,8 +193,16 @@ def create_app(settings: Settings | None = None, transport: Transport | None = N
 
     # -- routes ---------------------------------------------------------------------------------
     @app.get("/healthz")
+    @app.get("/health")  # Cloud Run's front end reserves some paths ending in "z"; /health always reaches the app
     async def healthz():
         return {"status": "ok", "mode": "demo", "version": VERSION}
+
+    @app.get("/api/demo/inbox")
+    async def demo_inbox(request: Request):
+        """The synthetic mock mailbox (headers only), so the judge page can show what can be pointed at."""
+        session_of(request)
+        return {"notice": mailbox.notice,
+                "emails": [{"id": e.id, "subject": e.subject, "from_name": e.from_name} for e in mailbox.emails]}
 
     @app.post("/api/session")
     async def create_session(request: Request):

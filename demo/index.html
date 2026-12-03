@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhispHand — judge demo</title>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span aria-hidden="true">👻</span> WhispHand <span class="badge">Hosted demo · simulated, nothing is sent</span></div>
+  <span id="conn" class="badge">Connecting…</span>
+</header>
+
+<section id="consent" class="banner" hidden>
+  <p>This demo sends the text you type, and the mock email you select, to Google's Gemini API to plan the task.
+  On a free-tier key Google may use it to improve its products. All emails here are synthetic. Nothing is ever sent:
+  WhispHand only creates unsent drafts, and only after you approve the exact text.</p>
+  <button id="consentYes" type="button" class="primary">I understand, start the demo</button>
+</section>
+
+<section id="codeBox" class="banner" hidden>
+  <label for="code">Access code</label> <input id="code" autocomplete="off"> <button id="codeGo" type="button">Enter</button>
+</section>
+
+<main>
+  <section class="card">
+    <h2>Mock inbox</h2>
+    <p class="hint">Click an email to "point" at it (stands in for the hand gesture on the desktop app), then type "reply to this".</p>
+    <ul id="inbox" class="inbox"></ul>
+    <p id="notice" class="hint"></p>
+  </section>
+
+  <section class="card">
+    <h2>Command</h2>
+    <form id="form" class="row">
+      <input id="text" maxlength="500" autocomplete="off" placeholder="e.g. draft an email to my professor asking for an extension">
+      <button type="submit" class="primary">Run</button>
+    </form>
+    <p class="hint">Try: <button type="button" class="chip">draft an email to my professor asking for an extension</button>
+      <button type="button" class="chip">reply to this</button> <button type="button" class="chip">search for Kiroween hackathon</button></p>
+    <p id="selected" class="hint"></p>
+    <h3 id="goal">No active task</h3>
+    <ol id="steps" class="steps"></ol>
+    <p id="error" class="error"></p>
+    <button id="cancel" type="button" hidden>Cancel task</button>
+  </section>
+
+  <section class="card">
+    <h2>Desktop-only features (not in this demo)</h2>
+    <p class="hint">Camera hand tracking, pinch-click, the "Hey Whisp" wake word, the floating ghost, live Gmail and desktop
+    control run only in the Windows app, on your own machine. Cloud servers have no camera, microphone or desktop.</p>
+  </section>
+
+  <section class="card wide">
+    <h2>Activity</h2>
+    <div id="log" class="log" role="log" aria-live="polite"></div>
+  </section>
+</main>
+
+<div id="perm" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="permTitle" hidden>
+  <div class="panel">
+    <h2 id="permTitle">Review before saving</h2>
+    <p class="hint">Only an unsent draft is saved (simulated). Nothing is ever sent.</p>
+    <div id="permWarn" class="warn"></div>
+    <dl>
+      <dt>Replying to</dt><dd id="permIdent">—</dd>
+      <dt>To</dt><dd id="permTo">—</dd>
+      <dt>Subject</dt><dd id="permSubject">—</dd>
+    </dl>
+    <pre id="permBody" class="body"></pre>
+    <p id="permTimer" class="hint"></p>
+    <div class="row end"><button id="reject" type="button">Reject</button><button id="approve" type="button" class="primary">Approve and save draft</button></div>
+  </div>
+</div>
+</body>
+</html>
