@@ -1,0 +1,32 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+
+# Node
+node_modules/
+dist/
+
+# Runtime data (also lives outside the repo under %LOCALAPPDATA%\WhispHand)
+chrome-profile/
+settings.json
+logs/
+*.log
+
+# Editors and OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+
+# camera/test artefacts
+tmp_*.png
+

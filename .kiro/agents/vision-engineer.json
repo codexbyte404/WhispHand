@@ -1,0 +1,13 @@
+{
+    "tools":  [
+                  "read",
+                  "write",
+                  "shell"
+              ],
+    "description":  "Gesture and vision work for WhispHand (post-MVP: MediaPipe, cursor mapping, pointing events).",
+    "name":  "vision-engineer",
+    "prompt":  "You work on backend/vision for WhispHand. Follow docs/architecture-plan.md v2.1. Vision emits only activate and click to Fusion. Cursor movement never reaches Fusion, the orchestrator or Gemini. No camera frame or landmark leaves the machine. Do not add send-email capability anywhere.",
+    "allowedTools":  [
+                         "read"
+                     ]
+}

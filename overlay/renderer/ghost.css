@@ -1,0 +1,26 @@
+html.transparent, body.transparent { background: transparent; margin: 0; overflow: hidden; height: 100%; user-select: none; }
+.whisp { width: 100vw; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font: 600 11px/1.2 "Segoe UI", system-ui, sans-serif; color: #ecebff; text-shadow: 0 0 6px #07060d, 0 0 2px #07060d; }
+.ghost { width: 72%; height: 72%; filter: drop-shadow(0 0 10px rgba(95, 240, 230, .55)); }
+.eye { fill: #0e0c1a; }
+.mouth { fill: none; stroke: #0e0c1a; stroke-width: 3; stroke-linecap: round; }
+.caption { margin-top: 2px; max-width: 96%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hint { font-weight: 400; color: #a78bfa; font-size: 10px; min-height: 12px; }
+
+.listening .ghost { filter: drop-shadow(0 0 14px rgba(95, 240, 230, .9)); }
+.thinking .ghost { filter: drop-shadow(0 0 12px rgba(167, 139, 250, .9)); }
+.executing .ghost { filter: drop-shadow(0 0 12px rgba(110, 231, 160, .8)); }
+.confirming .ghost { filter: drop-shadow(0 0 14px rgba(255, 180, 84, .95)); }
+.error .ghost { filter: drop-shadow(0 0 12px rgba(255, 77, 109, .9)); }
+.blocked .ghost { filter: drop-shadow(0 0 16px rgba(255, 77, 109, 1)) grayscale(.5); }
+.success .mouth { d: path("M50 70q10 10 20 0"); }
+.thinking .eye { ry: 3; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .whisp:not(.idle) .ghost { animation: float 3.2s ease-in-out infinite; }
+  .listening .ghost { animation: float 3.2s ease-in-out infinite, pulse 1.6s ease-in-out infinite; }
+  .thinking .eye { animation: blink 1.4s ease-in-out infinite; }
+}
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+@keyframes pulse { 0%, 100% { opacity: .85; } 50% { opacity: 1; } }
+@keyframes blink { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.6); } }

@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WhispHand</title>
+<link rel="stylesheet" href="app.css">
+<script type="module" src="app.js"></script>
+</head>
+<body data-app="whisphand-local">
+<header>
+  <div class="brand"><span class="logo" aria-hidden="true">👻</span> WhispHand</div>
+  <div class="badges">
+    <span id="conn" class="badge">Connecting…</span>
+    <span id="armedBadge" class="badge warn" hidden>Gesture control armed</span>
+  </div>
+  <button id="estop" class="estop" type="button">Emergency Stop</button>
+</header>
+<div id="estopBanner" class="banner danger" role="alert" hidden>
+  <span id="estopText">Emergency stop engaged.</span> <button id="estopReset" type="button">Reset</button>
+</div>
+<div id="browserBanner" class="banner" hidden></div>
+<main>
+  <section class="card" aria-labelledby="h-voice">
+    <h2 id="h-voice">Voice</h2>
+    <p class="state" id="voiceState">Starting…</p>
+    <p class="hint">Say <strong>"Hey Whisp"</strong>, then your request. Say "stop" to cancel, "emergency stop" to halt everything, "go away" to dismiss.</p>
+    <p class="partial" id="partial" aria-live="polite"></p>
+    <div class="row">
+      <button id="installSpeech" type="button" hidden>Download on-device speech</button>
+      <button id="ptt" type="button" hidden>Hold to talk (cloud)</button>
+      <button id="wakeBtn" type="button">Wake Whisp</button>
+      <button id="dismissBtn" type="button">Dismiss</button>
+    </div>
+    <form id="typed" class="row">
+      <label class="sr" for="typedText">Type a command</label>
+      <input id="typedText" maxlength="500" placeholder="Or type a command, e.g. draft an email to my professor" autocomplete="off">
+      <button type="submit">Run</button>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="h-gesture">
+    <h2 id="h-gesture">Gesture</h2>
+    <p class="state" id="gestureState">—</p>
+    <p class="hint">Point with your index finger and hold still ~0.6 s to select. Pinch thumb and index to click (only when armed).</p>
+    <div class="toggles">
+      <label><input type="checkbox" id="camera_enabled"> Camera</label>
+      <label><input type="checkbox" id="gesture_control_armed"> Arm gesture mouse control</label>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="h-task">
+    <h2 id="h-task">Orchestrator</h2>
+    <p class="state" id="taskGoal">No active task</p>
+    <ol id="steps" class="steps"></ol>
+    <p id="taskError" class="error"></p>
+    <button id="cancelTask" type="button" hidden>Cancel task</button>
+  </section>
+
+  <section class="card" aria-labelledby="h-sec">
+    <h2 id="h-sec">Security &amp; privacy</h2>
+    <div class="toggles">
+      <label><input type="checkbox" id="mic_enabled"> Microphone</label>
+      <label><input type="checkbox" id="wake_word_enabled"> "Hey Whisp" wake word</label>
+      <label><input type="checkbox" data-consent="transcripts_to_llm"> Send my commands to Gemini</label>
+      <label><input type="checkbox" data-consent="email_content_to_llm"> Send the selected email's text to Gemini to write a reply</label>
+      <label><input type="checkbox" data-consent="cloud_speech"> Allow cloud speech recognition (only if on-device is unavailable)</label>
+    </div>
+    <p class="hint">Camera frames and audio never leave this computer from WhispHand. Emails are never sent: drafts only, after your approval. Free-tier Gemini may use submitted text to improve Google products, so use a test mailbox.</p>
+    <button id="browserSetup" type="button">Set up WhispHand Gmail window</button>
+    <p id="lockState" class="hint"></p>
+  </section>
+
+  <section class="card wide" aria-labelledby="h-log">
+    <h2 id="h-log">Activity</h2>
+    <div id="log" class="log" role="log" aria-live="polite"></div>
+  </section>
+</main>
+
+<div id="consentDialog" class="modal" role="dialog" aria-modal="true" aria-labelledby="consentTitle" hidden>
+  <div class="panel">
+    <h2 id="consentTitle">Allow this?</h2>
+    <p id="consentText"></p>
+    <div class="row end"><button id="consentNo" type="button">Cancel</button><button id="consentYes" type="button" class="primary">Allow</button></div>
+  </div>
+</div>
+
+<div id="permModal" class="modal" role="alertdialog" aria-modal="true" aria-labelledby="permTitle" hidden>
+  <div class="panel">
+    <h2 id="permTitle">Review before saving</h2>
+    <p class="hint">WhispHand will only save a draft. Nothing is ever sent.</p>
+    <div id="permWarnings" class="warnings"></div>
+    <dl class="fields">
+      <dt>Replying to</dt><dd id="permIdent">—</dd>
+      <dt>To</dt><dd id="permTo">—</dd>
+      <dt>Subject</dt><dd id="permSubject">—</dd>
+    </dl>
+    <pre id="permBody" class="body" tabindex="0"></pre>
+    <p id="permTimer" class="hint"></p>
+    <div class="row end"><button id="permReject" type="button">Reject</button><button id="permApprove" type="button" class="primary">Approve and save draft</button></div>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WhispHand: review draft</title>
+<link rel="stylesheet" href="card.css">
+<script type="module" src="card.js"></script>
+</head>
+<body>
+<main id="card" role="alertdialog" aria-labelledby="title" aria-describedby="note">
+  <h1 id="title">Review before saving</h1>
+  <p id="note" class="note">WhispHand will only save a <strong>draft</strong>. Nothing is ever sent.</p>
+  <div id="warnings" class="warnings" role="status"></div>
+  <dl class="fields">
+    <dt>Replying to</dt><dd id="identified">—</dd>
+    <dt>To</dt><dd id="to">—</dd>
+    <dt>Subject</dt><dd id="subject">—</dd>
+  </dl>
+  <div class="body-label">Full message</div>
+  <pre id="body" class="body" tabindex="0"></pre>
+  <p id="timer" class="timer"></p>
+  <p id="status" class="status" role="status" aria-live="assertive"></p>
+  <div class="actions">
+    <button id="reject" type="button" class="reject">Reject</button>
+    <button id="approve" type="button" class="approve" disabled>Approve and save draft</button>
+  </div>
+</main>
+</body>
+</html>
