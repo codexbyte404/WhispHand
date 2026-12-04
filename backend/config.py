@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     # Gemini (plan 6). The key is only ever read here and in GeminiClient.
     gemini_api_key: SecretStr | None = None
     gemini_model: str = ""
+    # Optional thinking_level ("minimal", "low", ...). Empty = the model's default (unchanged behaviour). An interleaved
+    # benchmark on gemini-3.5-flash-lite showed no reliable latency gain for "minimal" (same plan quality), so it is
+    # off by default. A model that rejects the setting (HTTP 400) is called without it from then on.
+    gemini_thinking_level: str = ""
     gemini_timeout_interpret_s: float = Field(20, gt=0)
     gemini_timeout_compose_s: float = Field(30, gt=0)
     gemini_timeout_vision_s: float = Field(15, gt=0)

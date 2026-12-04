@@ -23,6 +23,9 @@ local = [
     "pywinauto>=0.6",
     "playwright>=1.40",
     "pillow>=10.0",
+    # offline "Hey Whisp" + command recognition (model: vosk-model-small-en-us-0.15 under %LOCALAPPDATA%\WhispHand\models)
+    "vosk>=0.3.45",
+    "sounddevice>=0.4",
 ]
 
 [dependency-groups]

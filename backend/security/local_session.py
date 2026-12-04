@@ -67,6 +67,10 @@ class LocalSessionManager:
         s.last_seen = now
         return s
 
+    def has_role(self, role: str) -> bool:
+        """True while a signed-in session with this role exists (the launcher uses it to confirm the dashboard opened)."""
+        return any(s.role == role for s in self._sessions.values())
+
     def csrf_ok(self, s: LocalSession, token: str | None) -> bool:
         return bool(token) and hmac.compare_digest(s.csrf.encode(), (token or "").encode())
 

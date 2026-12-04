@@ -15,7 +15,30 @@ DEFAULTS: dict[str, Any] = {
     "gesture_control_armed": False,  # default off (plan 7.9)
     "wake_word_enabled": True,
     "speech_mode": "local_only",
+    # gesture calibration (dashboard "Calibrate" panel)
+    "gesture_sensitivity": 1.6,   # central 1/x of the camera frame spans the screen
+    "gesture_smoothing": 0.5,     # 0 raw .. 1 smoothest
+    "pinch_threshold": 0.30,      # thumb-index distance / hand size that counts as a pinch
+    "click_cooldown_ms": 400,
+    "scroll_speed": 1.0,
 }
+RANGES: dict[str, tuple[float, float]] = {
+    "gesture_sensitivity": (1.0, 3.0), "gesture_smoothing": (0.0, 1.0), "pinch_threshold": (0.15, 0.5),
+    "click_cooldown_ms": (150, 2000), "scroll_speed": (0.2, 5.0),
+}
+TUNING_KEYS = tuple(RANGES)
+
+
+def _coerce(key: str, value: Any) -> Any:
+    """Type and range check. Floats accept whole numbers (JSON sends 1.0 as 1); bools are never numbers."""
+    default = DEFAULTS[key]
+    if isinstance(default, float) and type(value) is int:
+        value = float(value)
+    if type(value) is not type(default):
+        raise ValueError("invalid setting")
+    if key in RANGES and not (RANGES[key][0] <= value <= RANGES[key][1]):
+        raise ValueError("invalid setting")
+    return value
 
 
 def data_dir() -> pathlib.Path:
@@ -31,8 +54,11 @@ class LocalSettings:
         try:
             raw = json.loads(self._path.read_text(encoding="utf-8"))
             for k in DEFAULTS:
-                if k in raw and type(raw[k]) is type(DEFAULTS[k]):
-                    self.values[k] = raw[k]
+                if k in raw:
+                    try:
+                        self.values[k] = _coerce(k, raw[k])
+                    except ValueError:
+                        pass
             for f in CONSENT_FLAGS:
                 if raw.get("consent", {}).get(f) is True:
                     consent.set(f, True, None)
@@ -48,9 +74,13 @@ class LocalSettings:
     def snapshot(self) -> dict[str, Any]:
         return dict(self.values)
 
+    def tuning(self) -> dict[str, Any]:
+        return {k: self.values[k] for k in TUNING_KEYS}
+
     def update(self, key: str, value: Any) -> None:
-        if key not in DEFAULTS or type(value) is not type(DEFAULTS[key]):
+        if key not in DEFAULTS:
             raise ValueError("invalid setting")
+        value = _coerce(key, value)
         if key == "speech_mode" and value not in ("local_only", "cloud_allowed"):
             raise ValueError("invalid setting")
         self.values[key] = value

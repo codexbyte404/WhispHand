@@ -10,6 +10,7 @@ from backend.core.types import CancellationToken, ErrorCode
 from backend.execution.email_content import sanitize_text
 from backend.fusion.models import MultimodalInput, ScreenTarget
 from backend.llm.gemini_client import CallBudget, GeminiClient, GeminiError
+from backend.llm.models import LlmInterpretation, LlmStep
 from backend.orchestrator import prompts
 from backend.orchestrator.grammar import PlanInvalid, build_plan_steps, check_refs_safe, clean_address, with_confirmation
 from backend.orchestrator.state import PlannedStep, TaskPlan
@@ -36,6 +37,26 @@ class TaskCtx:
     read_result: dict[str, Any] | None = None
 
 
+_OPEN = re.compile(r"^(?:please |hey |can you |could you )*open (?:up )?(?:the |my )?"
+                   r"(google chrome|chrome|chrome browser|the browser|browser|gmail|g mail|my email|email|mail|inbox)(?: please)?$")
+_APP_OF = {"google chrome": "chrome", "chrome": "chrome", "chrome browser": "chrome", "the browser": "chrome", "browser": "chrome",
+           "gmail": "gmail", "g mail": "gmail", "my email": "gmail", "email": "gmail", "mail": "gmail", "inbox": "gmail"}
+
+
+def local_interpretation(transcript: str) -> LlmInterpretation | None:
+    """Exact "open chrome" / "open gmail" requests are planned without a Gemini call: they need no language model,
+    and they then still work while the AI service is unavailable (observed: repeated HTTP 503). The result goes
+    through the same grammar, executor and safety gate as a Gemini plan. Anything else returns None."""
+    t = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (transcript or "").lower())).strip()
+    m = _OPEN.match(t)
+    if not m:
+        return None
+    app = _APP_OF[m.group(1)]
+    title = "Chrome" if app == "chrome" else "Gmail"
+    return LlmInterpretation(intent="open_app", goal=f"Open {title}",
+                             steps=[LlmStep(action=f"Open {title}", tool="open_application", name=app)])
+
+
 def _gemini_failure(e: GeminiError) -> TaskFailure:
     return TaskFailure(e.code, e.message, e.retryable)
 
@@ -45,13 +66,15 @@ async def interpret(ctx: TaskCtx, gemini: GeminiClient) -> tuple[str, str, list[
     meta = None
     if ctx.target is not None:
         meta = {"app": ctx.target.app, "role": ctx.target.element_role, "text": (ctx.target.element_text or "")[:200]}
-    try:
-        interp = await gemini.interpret(
-            prompts.INTERPRET_SYSTEM, prompts.interpret_user(ctx.mi.voice.transcript, meta),
-            ctx.owner, ctx.budget, with_target=meta is not None,
-        )
-    except GeminiError as e:
-        raise _gemini_failure(e) from None
+    interp = local_interpretation(ctx.mi.voice.transcript) if ctx.target is None else None
+    if interp is None:
+        try:
+            interp = await gemini.interpret(
+                prompts.INTERPRET_SYSTEM, prompts.interpret_user(ctx.mi.voice.transcript, meta),
+                ctx.owner, ctx.budget, with_target=meta is not None,
+            )
+        except GeminiError as e:
+            raise _gemini_failure(e) from None
     if interp.intent == "unknown":
         msg = sanitize_text(interp.clarification or "I did not understand that request.")[:200]
         raise TaskFailure("missing_information", msg)
@@ -59,7 +82,9 @@ async def interpret(ctx: TaskCtx, gemini: GeminiClient) -> tuple[str, str, list[
         steps = build_plan_steps(interp)
         for s in steps:
             check_refs_safe(s.parameters)
-    except PlanInvalid:
+    except PlanInvalid as e:
+        if str(e) == "open_application name":   # e.g. "open notepad": say what IS supported instead of a vague failure
+            raise TaskFailure("plan_invalid", "I can only open Chrome or Gmail.") from None
         raise TaskFailure("plan_invalid", "I could not make a safe plan for that request") from None
     if interp.intent == "reply_email" and (ctx.target is None or ctx.target.email_ref is None):
         raise TaskFailure("missing_information", "Select an email first, then ask me to reply.")

@@ -107,12 +107,21 @@ def build_simulated_handlers(d: SimulatedDeps) -> dict[str, Handler]:
         out = await d.registry.await_outcome(pending.confirmation_id)
         return ok({"confirmation_id": pending.confirmation_id, "outcome": out.outcome, "grant_id": out.grant_id})
 
+    def flagged(fn):
+        """Successful simulated results say so, so the UI never presents them as real actions (nothing was opened)."""
+        async def run(p: Any, inv: ToolInvocation) -> ToolResult:
+            r = await fn(p, inv)
+            if r.ok:
+                r.data = {**r.data, "simulated": True}
+            return r
+        return run
+
     return {
-        "get_active_window": get_active_window,
-        "get_screen_context": get_screen_context,
-        "open_application": open_application,
-        "search_browser": search_browser,
-        "read_email": read_email,
-        "create_email_draft": create_email_draft,
-        "request_confirmation": request_confirmation,
+        "get_active_window": flagged(get_active_window),
+        "get_screen_context": flagged(get_screen_context),
+        "open_application": flagged(open_application),
+        "search_browser": flagged(search_browser),
+        "read_email": flagged(read_email),
+        "create_email_draft": flagged(create_email_draft),
+        "request_confirmation": request_confirmation,   # the approval itself is real in every mode
     }

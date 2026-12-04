@@ -91,7 +91,10 @@ def main(seconds: float) -> int:
     postures = collections.Counter(p["state"] for p in tel)
     fps = [p["fps"] for p in tel if p["fps"]]
     print("module status sequence:", status)
-    print(f"telemetry samples {len(tel)}, with hand {len(with_hand)}, last fps {fps[-1] if fps else 0}")
+    inf = [p.get("infer_ms") for p in tel if p.get("infer_ms")]
+    print(f"telemetry samples {len(tel)}, with hand {len(with_hand)}, last fps {fps[-1] if fps else 0}, "
+          f"hand-tracking inference {inf[-1] if inf else '?'} ms/frame")
+    print("hand postures seen:", dict(collections.Counter(p.get("hand") for p in tel)))
     print("postures:", dict(postures))
     if with_hand:
         xs, ys = [p["x"] for p in with_hand], [p["y"] for p in with_hand]
@@ -107,5 +110,10 @@ def main(seconds: float) -> int:
 
 
 if __name__ == "__main__":
+    note = ("NOTE: this is a camera TEST tool, not the WhispHand app: it opens no window and exits when done.\n"
+            "      To start WhispHand:  .\\.venv\\Scripts\\python.exe -m backend.launcher")
+    print(note + "\n", flush=True)
     nums = [a for a in sys.argv[1:] if not a.startswith("--")]
-    sys.exit(main(float(nums[0]) if nums else 15))
+    code = main(float(nums[0]) if nums else 15)
+    print("\n" + note)
+    sys.exit(code)

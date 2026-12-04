@@ -1,26 +1,30 @@
 html.transparent, body.transparent { background: transparent; margin: 0; overflow: hidden; height: 100%; user-select: none; }
-.whisp { width: 100vw; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  font: 600 11px/1.2 "Segoe UI", system-ui, sans-serif; color: #ecebff; text-shadow: 0 0 6px #07060d, 0 0 2px #07060d; }
-.ghost { width: 72%; height: 72%; filter: drop-shadow(0 0 10px rgba(95, 240, 230, .55)); }
-.eye { fill: #0e0c1a; }
-.mouth { fill: none; stroke: #0e0c1a; stroke-width: 3; stroke-linecap: round; }
+.whisp { --glow: 124, 92, 224; width: 100vw; height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font: 600 11px/1.2 "Segoe UI", system-ui, sans-serif; color: #f1eaff; text-shadow: 0 0 6px #0d0a14, 0 0 2px #0d0a14; }
+.ghost { width: 72%; height: 72%; overflow: visible;
+  filter: drop-shadow(0 0 6px rgba(var(--glow), .95)) drop-shadow(0 0 16px rgba(var(--glow), .6)); transition: filter .3s; }
+.eye { fill: #17121f; transform-box: fill-box; transform-origin: center; }
+.mouth { fill: none; stroke: #17121f; stroke-width: 3; stroke-linecap: round; opacity: 0; transition: opacity .3s; }
 .caption { margin-top: 2px; max-width: 96%; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.hint { font-weight: 400; color: #a78bfa; font-size: 10px; min-height: 12px; }
+.hint { font-weight: 400; color: #c9b3ff; font-size: 10px; min-height: 12px; }
 
-.listening .ghost { filter: drop-shadow(0 0 14px rgba(95, 240, 230, .9)); }
-.thinking .ghost { filter: drop-shadow(0 0 12px rgba(167, 139, 250, .9)); }
-.executing .ghost { filter: drop-shadow(0 0 12px rgba(110, 231, 160, .8)); }
-.confirming .ghost { filter: drop-shadow(0 0 14px rgba(255, 180, 84, .95)); }
-.error .ghost { filter: drop-shadow(0 0 12px rgba(255, 77, 109, .9)); }
-.blocked .ghost { filter: drop-shadow(0 0 16px rgba(255, 77, 109, 1)) grayscale(.5); }
-.success .mouth { d: path("M50 70q10 10 20 0"); }
-.thinking .eye { ry: 3; }
+.listening .ghost { filter: drop-shadow(0 0 9px rgba(var(--glow), 1)) drop-shadow(0 0 24px rgba(var(--glow), .85)); }
+.thinking .eye { transform: scaleY(.45); }
+.executing, .success { --glow: 126, 226, 184; }
+.confirming { --glow: 245, 194, 107; }
+.error, .blocked { --glow: 255, 107, 138; }
+.blocked .ghost { opacity: .6; }
+.success .mouth, .confirming .mouth { opacity: 1; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .whisp:not(.idle) .ghost { animation: float 3.2s ease-in-out infinite; }
-  .listening .ghost { animation: float 3.2s ease-in-out infinite, pulse 1.6s ease-in-out infinite; }
-  .thinking .eye { animation: blink 1.4s ease-in-out infinite; }
+  .whisp:not(.idle) .ghost { animation: float 3.4s ease-in-out infinite; }
+  .listening .ghost { animation: pop .5s cubic-bezier(.2, 1.6, .4, 1), float 1.8s ease-in-out .5s infinite; }
+  .thinking .ghost, .executing .ghost { animation: float 2.4s ease-in-out infinite, glow 1.2s ease-in-out infinite; }
+  .error .ghost { animation: shake .4s ease-in-out 2; }
+  .eye { animation: blink 5.5s infinite; }
 }
-@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
-@keyframes pulse { 0%, 100% { opacity: .85; } 50% { opacity: 1; } }
-@keyframes blink { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(.6); } }
+@keyframes float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }
+@keyframes pop { 0% { transform: scale(.85); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
+@keyframes glow { 0%, 100% { opacity: .9; } 50% { opacity: 1; } }
+@keyframes blink { 0%, 94%, 100% { transform: scaleY(1); } 97% { transform: scaleY(.1); } }
+@keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-4px); } 75% { transform: translateX(4px); } }

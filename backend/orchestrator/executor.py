@@ -160,7 +160,8 @@ class Executor:
                 return True
         if step.tool == "read_email":
             ctx.read_result = data
-            data = {"subject": data.get("subject"), "from_name": data.get("from_name"), "message_count": data.get("message_count"), "flags": data.get("flags")}
+            data = {"subject": data.get("subject"), "from_name": data.get("from_name"), "message_count": data.get("message_count"),
+                    "flags": data.get("flags"), **({"simulated": True} if data.get("simulated") else {})}
         step.status = "done"
         step.result = StepResult(status="ok", data=data, started_at=started)
         audit("step_done", task=ctx.task_id, step=i, tool=step.tool)

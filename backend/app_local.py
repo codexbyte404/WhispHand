@@ -11,6 +11,8 @@ import contextlib
 import json
 import logging
 import pathlib
+import threading
+import time
 import traceback
 from typing import Any
 
@@ -39,6 +41,9 @@ from backend.security.local_session import LocalSession, LocalSessionManager
 from backend.security.local_settings import LocalSettings
 from backend.security.permissions import SafetyGate
 from backend.security.privacy import CONSENT_FLAGS, ConsentStore, EgressGuard
+from backend.voice.local_listener import LocalListener
+from backend.voice.pointer_commands import PointerActions
+from backend.voice.pointer_commands import parse as parse_pointer
 from backend.voice.voice_gateway import VoiceGateway
 
 log = logging.getLogger("whisphand.local")
@@ -140,6 +145,12 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
                             detail=None if s.gemini_key_value and s.gemini_model else "gemini_not_configured").model_dump(),
     }
 
+    # Why gesture control was last turned off by WhispHand itself (shown next to the checkbox; cleared on re-arm).
+    disarm: dict[str, Any] = {"reason": None, "at": None}
+
+    def note_disarm(reason: str) -> None:
+        disarm.update(reason=reason, at=time.time())
+
     def status_body(_: str | None = None) -> dict[str, Any]:
         if camera is not None:
             modules["gesture"] = camera.status.model_dump()
@@ -147,7 +158,10 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
                 "consent": consent.state(None).model_dump(),
                 "estop": {"engaged": estop.engaged, "since": estop.since, "source": estop.source},
                 "browser": browser.status.model_dump(), "speech_mode": settings.get("speech_mode"),
-                "click_lock": {"locked": lock.locked, "reasons": lock.reasons}}
+                "speech_engine": "local_vosk" if listener_box["l"] is not None and listener_box["l"].running() else "browser",
+                "tool_mode": s.tool_mode,
+                "click_lock": {"locked": lock.locked, "reasons": lock.reasons},
+                "gesture_disarm": dict(disarm)}
 
     hub = WsHub(s, bus, status_body, registry.pending_for_session)
 
@@ -155,7 +169,103 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
         await hub.send_to_session(None, type_, payload)
 
     presence = PresenceController(bus, lambda st: broadcast("whisp_state", st))
-    gateway = VoiceGateway(bus, router.submit_voice, settings, consent, estop, broadcast)
+
+    # -- spoken pointer control (same gates as the gesture mouse) ----------------------------------
+    mouse_holder: dict[str, Any] = {"m": None}
+
+    def pointer_mouse():
+        if mouse_holder["m"] is None:
+            from backend.vision.cursor_controller import PyAutoGuiMouse
+
+            mouse_holder["m"] = PyAutoGuiMouse()
+        return mouse_holder["m"]
+
+    pointer = PointerActions(pointer_mouse, lambda: bool(settings.get("gesture_control_armed")), lambda: lock.locked,
+                             lambda: estop.engaged, lambda: desktop_busy["n"] > 0)
+
+    async def pointer_hook(text: str) -> bool:
+        cmd = parse_pointer(text)
+        if cmd is None:
+            return False
+        ok, msg = await asyncio.get_running_loop().run_in_executor(None, pointer.run, cmd)
+        await bus.publish(eb.EVT_ACTIVITY, {"kind": "system", "level": "info" if ok else "warn", "message": msg,
+                                            "data": {"code": "pointer_" + cmd.kind}, "correlation_id": None, "session_id": None})
+        gateway.end_session()
+        await bus.publish(eb.EVT_VOICE_CONTROL, {"signal": "dismiss"})   # back to idle: the ghost does not wait
+        return True
+
+    gateway = VoiceGateway(bus, router.submit_voice, settings, consent, estop, broadcast, pointer=pointer_hook)
+
+    async def end_wake_on_terminal(p: dict[str, Any]) -> None:
+        if (p.get("plan") or {}).get("status") in ("completed", "failed", "cancelled"):
+            gateway.end_session()
+
+    bus.subscribe(eb.EVT_TASK_UPDATE, end_wake_on_terminal)
+
+    async def voice_control(action: str) -> None:
+        """Spoken or panel control actions (also used by the on-device listener)."""
+        if action == "estop":
+            await estop.engage("voice_or_hotkey")
+            await tm.cancel_all()
+        elif action == "cancel_task":
+            if tm.active_count() == 0:   # "Hey Whisp, cancel" with nothing running: say so and close the ghost
+                await activity("Nothing to cancel.")
+                await gateway.control("dismiss")
+            else:
+                await bus.publish(eb.EVT_TASK_CANCEL, {"task_id": None, "all": False, "reason": "cancel", "session_id": None})
+        elif action in ("wake", "dismiss"):
+            if action == "dismiss" and presence.state == "confirming":
+                await bus.publish(eb.EVT_TASK_CANCEL, {"task_id": None, "all": False, "reason": "cancel", "session_id": None})
+            await gateway.control(action)
+
+    async def activity(message: str, level: str = "info", code: str = "voice") -> None:
+        await bus.publish(eb.EVT_ACTIVITY, {"kind": "system", "level": level, "message": message, "data": {"code": code},
+                                            "correlation_id": None, "session_id": None})
+
+    DROP_TEXT = {"no_wake_session": 'the listening window had closed: say "Hey Whisp" first',
+                 "estop": "emergency stop is engaged", "mic_disabled": "the microphone is turned off",
+                 "empty_or_long": "it was empty or too long", "schema": "it could not be read",
+                 "cloud_without_consent": "cloud speech is not allowed"}
+
+    async def listener_final(ev: dict) -> str:
+        """On-device speech -> the SAME VoiceGateway checks as before; a refused command says why in the UI."""
+        r = await gateway.on_voice_event(ev, "dashboard")
+        if ev.get("is_final") and r in DROP_TEXT:
+            await activity(f'Heard "{ev.get("transcript", "")[:80]}" but did not use it: {DROP_TEXT[r]}.', "warn")
+        return r
+
+    def listener_notice(kind: str, text: str) -> None:   # listener thread
+        msg = {"ignored": f'Heard "{text[:40]}": ignored (a single word is not a command; say the whole command).'}.get(kind, text)
+        try:
+            bus.publish_threadsafe(eb.EVT_ACTIVITY, {"kind": "system", "level": "warn" if kind == "mic_error" else "info",
+                                                     "message": msg, "data": {"code": "voice_" + kind},
+                                                     "correlation_id": None, "session_id": None})
+        except RuntimeError:
+            pass
+
+    listener_box: dict[str, Any] = {"l": None}
+
+    def voice_status_from_listener(state: str, detail: str | None) -> None:
+        modules["voice"] = ModuleStatus(state=state, detail=detail).model_dump()
+        try:
+            bus.publish_threadsafe(eb.EVT_MODULE_STATUS, {"module": "voice", "status": modules["voice"]})
+        except RuntimeError:
+            pass
+
+    def start_listener() -> None:
+        if not start_hardware or not LocalListener.available():
+            return
+        if listener_box["l"] is None:
+            listener_box["l"] = LocalListener(
+                bus._loop, listener_final, lambda ev: gateway.on_voice_event(ev, "dashboard"),
+                voice_control, gateway.wake_active, voice_status_from_listener, lambda: bool(settings.get("wake_word_enabled")),
+                task_active=lambda: tm.active_count() > 0, notice=listener_notice)
+        if settings.get("mic_enabled"):
+            listener_box["l"].start()
+
+    def stop_listener() -> None:
+        if listener_box["l"] is not None:
+            listener_box["l"].stop()
 
     # -- fusion ----------------------------------------------------------------------------------
     async def fusion_emit(mi) -> None:
@@ -193,6 +303,8 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
         if p.get("engaged"):
             lock.clear("estop")
             lock.acquire("estop")
+            if settings.values.get("gesture_control_armed"):
+                note_disarm(f"emergency stop ({p.get('source') or 'engaged'})")
             settings.values["gesture_control_armed"] = False  # e-stop disarms gestures; re-arm is explicit
         else:
             lock.clear("estop")
@@ -216,24 +328,48 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
     for t in (eb.EVT_SETTINGS_CHANGED, eb.EVT_BROWSER_STATUS):
         bus.subscribe(t, on_status_change)
 
+    camera_lock = threading.Lock()   # the background start and a settings toggle may overlap at startup
+
     def start_camera():
-        nonlocal camera
         if not start_hardware:
             return
+        with camera_lock:
+            _start_camera_locked()
+
+    def _start_camera_locked():
+        nonlocal camera
         if camera is None:
             from backend.vision.camera_manager import CameraManager
             from backend.vision.cursor_controller import PyAutoGuiMouse
 
+            def fist_pause() -> None:  # camera thread: a held fist disarms gesture control (re-arm is explicit)
+                settings.values["gesture_control_armed"] = False
+                note_disarm("you held a fist for 1.5 s (the gesture pause)")
+                log.warning("gesture control disarmed: fist held")
+                bus.publish_threadsafe(eb.EVT_ACTIVITY, {"kind": "system", "level": "warn", "data": {"code": "gesture_paused"},
+                                                         "message": "Fist held: gesture control paused. Re-arm it to continue.",
+                                                         "correlation_id": None, "session_id": None})
+                bus.publish_threadsafe(eb.EVT_SETTINGS_CHANGED, {"key": "gesture_control_armed", "value": False, "session_id": None})
+
             camera = CameraManager(bus, PyAutoGuiMouse(), lambda: settings.get("gesture_control_armed") and not estop.engaged,
-                                   lambda: lock.locked, lambda: desktop_busy["n"] > 0)
-        if settings.get("camera_enabled"):
+                                   lambda: lock.locked, lambda: desktop_busy["n"] > 0,
+                                   tuning=settings.tuning, on_fist_hold=fist_pause)
+        if settings.get("camera_enabled"):   # checked after the slow construction: a toggle-off meanwhile wins
             camera.start()
 
     @contextlib.asynccontextmanager
     async def lifespan(_: FastAPI):
         bus._loop = asyncio.get_running_loop()
-        await asyncio.get_running_loop().run_in_executor(None, start_camera)
+        # Camera setup (PyAutoGUI import, camera manager) runs in the background: the server answers without waiting.
+        cam_start = asyncio.get_running_loop().run_in_executor(None, start_camera)
+        cam_start.add_done_callback(
+            lambda f: f.cancelled() or f.exception() is None or log.error("camera start failed (%s)", type(f.exception()).__name__))
+        start_listener()
         yield
+        # shutdown: release the microphone and the camera (after a still-running camera start has finished)
+        await asyncio.get_running_loop().run_in_executor(None, stop_listener)
+        with contextlib.suppress(Exception):
+            await cam_start
         if camera is not None:
             await asyncio.get_running_loop().run_in_executor(None, camera.stop)
         await browser.close()
@@ -241,7 +377,8 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
     app = FastAPI(title="WhispHand", version=VERSION, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.parts = dict(settings=s, bus=bus, consent=consent, local_settings=settings, registry=registry, estop=estop,
                            gate=gate, tm=tm, sessions=sessions, router=router, hub=hub, presence=presence, gateway=gateway,
-                           fusion=fusion, lock=lock, browser=browser, camera=lambda: camera)
+                           fusion=fusion, lock=lock, browser=browser, camera=lambda: camera,
+                           listener=lambda: listener_box["l"], pointer_mouse=mouse_holder, voice_control=voice_control)
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
@@ -327,9 +464,16 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
                 settings.update(k, v)
             except ValueError:
                 raise ApiError(422, "invalid_request", "The request was not accepted") from None
+            if k == "gesture_control_armed":
+                if v:
+                    disarm.update(reason=None, at=None)
+                else:
+                    note_disarm("you turned it off")
             await bus.publish(eb.EVT_SETTINGS_CHANGED, {"key": k, "value": v, "session_id": None})
             if k == "camera_enabled":
                 await asyncio.get_running_loop().run_in_executor(None, (start_camera if v else (camera.stop if camera else (lambda: None))))
+            if k == "mic_enabled":
+                await asyncio.get_running_loop().run_in_executor(None, start_listener if v else stop_listener)
         return settings.snapshot()
 
     @app.post("/api/settings/consent")
@@ -449,18 +593,13 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
                     continue
                 elif kind == "control":
                     action = payload.get("action")
-                    if action == "estop":
-                        await estop.engage("voice_or_hotkey")
-                        await tm.cancel_all()
-                    elif action == "cancel_task":
-                        await bus.publish(eb.EVT_TASK_CANCEL, {"task_id": None, "all": False, "reason": "cancel", "session_id": None})
+                    if action in ("estop", "cancel_task"):
+                        await voice_control(action)
                     elif se.role != "dashboard":
                         await ws.close(code=4403)
                         return
                     elif action in ("wake", "dismiss"):
-                        if action == "dismiss" and presence.state == "confirming":
-                            await bus.publish(eb.EVT_TASK_CANCEL, {"task_id": None, "all": False, "reason": "cancel", "session_id": None})
-                        await gateway.control(action)
+                        await voice_control(action)
                     elif action == "ui_lock":
                         lock.acquire("consent_dialog")
                     elif action == "ui_unlock":
@@ -468,6 +607,8 @@ def create_local_app(s: Settings, transport: Transport | None = None, start_hard
                 elif kind == "voice_event":
                     await gateway.on_voice_event(payload, se.role)
                 elif kind == "voice_status":
+                    if listener_box["l"] is not None and listener_box["l"].running():
+                        continue   # the on-device listener owns the voice status
                     st = payload.get("state")
                     modules["voice"] = ModuleStatus(state="ready" if st in ("wake_listening", "command_listening") else ("off" if st == "off" else "degraded"),
                                                     detail=str(payload.get("speech_mode") or "")[:20] or None).model_dump()

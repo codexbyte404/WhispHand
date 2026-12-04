@@ -80,9 +80,18 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   makeWindows();
-  globalShortcut.register('Control+Alt+X', () => {
+  for (const [name, win] of [['ghost', ghost], ['card', card]]) {
+    win.webContents.on('did-fail-load', (_e, code, desc) => console.error(`[whisphand overlay] ${name} window failed to load: ${desc} (${code})`));
+    win.webContents.on('render-process-gone', (_e, d) => console.error(`[whisphand overlay] ${name} renderer exited: ${d.reason}`));
+  }
+  const ok = globalShortcut.register('Control+Alt+X', () => {
     if (ghost) ghost.webContents.executeJavaScript("window.dispatchEvent(new Event('whisphand:estop'))");
   });
+  // A failed registration (another program, or a leftover overlay, owns the shortcut) must not be silent:
+  // the emergency stop would then only be available from the dashboard button and by voice.
+  if (ok) console.log('[whisphand overlay] emergency-stop hotkey Ctrl+Alt+X registered');
+  else console.error('[whisphand overlay] WARNING: Ctrl+Alt+X could not be registered (in use by another program). ' +
+                     'Use the dashboard Emergency Stop button or say "emergency stop".');
 });
 
 app.on('will-quit', () => globalShortcut.unregisterAll());

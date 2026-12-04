@@ -65,6 +65,10 @@ class _Transient(Exception):
     pass
 
 
+class _ConfigRejected(Exception):
+    """The model rejected thinking_level (HTTP 400): resend once without it."""
+
+
 class GeminiClient:
     def __init__(
         self,
@@ -80,6 +84,8 @@ class GeminiClient:
         self._sleep = sleep
         self._failures = 0
         self._open_until = 0.0
+        self._client: Any = None             # one SDK client: connections are reused instead of a new TLS setup per call
+        self._thinking_ok = bool(settings.gemini_thinking_level.strip())
 
     # -- public methods -------------------------------------------------------------------------
     async def interpret(self, system: str, user: str, session_id: str | None, budget: CallBudget, with_target: bool) -> LlmInterpretation:
@@ -119,7 +125,9 @@ class GeminiClient:
 
     async def _request(self, system: str, user: str, model: type[BaseModel], timeout: float) -> str:
         attempts = self._s.gemini_max_retries + 1
-        for attempt in range(attempts):
+        attempt = -1
+        while attempt + 1 < attempts:
+            attempt += 1
             if self._spend is not None and self._spend.check_gemini_budget() is not None:
                 raise GeminiError("llm_unavailable")
             await self._limiter.acquire()
@@ -129,6 +137,9 @@ class GeminiClient:
                 text = await asyncio.wait_for(self._transport(system, user, model, timeout), timeout)
                 self._failures = 0
                 return text
+            except _ConfigRejected:
+                attempt -= 1          # not a retry: the flag is now off, so this can happen at most once per client
+                continue
             except (TimeoutError, _Transient):
                 self._note_failure()
                 if attempt + 1 < attempts:
@@ -158,9 +169,11 @@ class GeminiClient:
         if not self._s.gemini_key_value or not self._s.gemini_model.strip():
             log.error("Gemini is not configured: GEMINI_API_KEY or GEMINI_MODEL is empty (check .env at the project root)")
             raise GeminiError("llm_unavailable")
-        client = genai.Client(api_key=self._s.gemini_key_value)
+        if self._client is None:
+            self._client = genai.Client(api_key=self._s.gemini_key_value)
+        thinking = self._thinking_ok
         try:
-            resp = await client.aio.models.generate_content(
+            resp = await self._client.aio.models.generate_content(
                 model=self._s.gemini_model,
                 contents=user,
                 config=types.GenerateContentConfig(
@@ -168,12 +181,17 @@ class GeminiClient:
                     response_mime_type="application/json",
                     response_schema=model,
                     temperature=0.2,
+                    thinking_config=types.ThinkingConfig(thinking_level=self._s.gemini_thinking_level.strip()) if thinking else None,
                 ),
             )
         except errors.APIError as e:
             code = getattr(e, "code", 0) or 0
             # Only the HTTP code and Google's status name are logged: never the message, key or content.
             status = str(getattr(e, "status", "") or "")[:40]
+            if code == 400 and thinking:
+                self._thinking_ok = False
+                log.warning("gemini model %s rejected thinking_level; continuing without it", self._s.gemini_model)
+                raise _ConfigRejected() from None
             log.warning("gemini API error: http %s %s (model %s)", code, status, self._s.gemini_model)
             if code in (408, 429) or code >= 500:
                 raise _Transient() from None

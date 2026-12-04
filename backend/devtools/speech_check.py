@@ -78,8 +78,12 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="whisp_speech_") as prof, sync_playwright() as p:
         # Playwright disables component updates by default; the on-device language pack is a component.
+        # --clean: drop ALL Playwright default flags (they include --disable-background-networking, which blocks
+        # the language-pack download), so the browser behaves like the user's normal Chrome.
         ctx = p.chromium.launch_persistent_context(prof, channel="chrome", headless=False,
-                                                   ignore_default_args=["--disable-component-update"],
+                                                   ignore_default_args=["--disable-component-update", "--disable-background-networking",
+                                                                        "--disable-component-extensions-with-background-pages",
+                                                                        "--disable-field-trial-config"] if "--clean" in sys.argv else ["--disable-component-update"],
                                                    args=["--window-position=-2400,0", "--window-size=400,300"])
         ctx.grant_permissions(["microphone"], origin="http://127.0.0.1:8765")
         page = ctx.new_page()

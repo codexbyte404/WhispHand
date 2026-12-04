@@ -27,6 +27,7 @@ def hand(pinch=False, index=True, middle=False, ring=False, pinky=False, ox=0.5,
     lm = list(lm)
     lm[0] = (ox, oy, 0)
     lm[9] = (ox, oy - 0.2, 0)
+    lm[5] = (ox, oy - 0.18, 0)   # index knuckle
     def finger(tip, pip, ext, dx):
         lm[pip] = (ox + dx, oy - 0.18, 0)
         lm[tip] = (ox + dx, oy - (0.32 if ext else 0.12), 0)
@@ -93,6 +94,61 @@ def test_scroll_posture():
     r.update(hand(index=True, middle=True, oy=0.7), 0.9, 0, None)
     d = r.update(hand(index=True, middle=True, oy=0.6), 0.9, 0.05, None)
     assert d.posture == "scroll" and d.scroll > 0
+
+
+def test_open_palm_pauses_and_fist_hold_fires_once():
+    r = GestureRecognizer()
+    r.update(hand(), 0.95, 0.0, (100, 100))
+    palm = [r.update(hand(middle=True, ring=True, pinky=True), 0.95, 0.05 * i, (100, 100)) for i in range(1, 4)]
+    assert palm[-1].posture == "pause" and palm[-1].hand == "palm"
+    fired = [r.update(hand(index=False), 0.95, 0.2 + 0.05 * i, None).fist_hold for i in range(60)]
+    assert sum(fired) == 1  # once per fist episode, after ~1 s
+
+
+def test_scroll_both_directions_and_noise_is_ignored():
+    def run(ys):
+        r, total = GestureRecognizer(), 0
+        for i, y in enumerate(ys):
+            total += r.update(hand(index=True, middle=True, oy=y), 0.9, i * 0.05, None).scroll
+        return total
+    assert run([0.7 - 0.01 * i for i in range(20)]) > 0      # hand moves up -> scroll up
+    assert run([0.5 + 0.01 * i for i in range(20)]) < 0      # hand moves down -> scroll down
+    assert run([0.6 + (0.001 if i % 2 else 0) for i in range(40)]) == 0  # tremor below the dead band
+
+
+def test_fist_with_thumb_on_index_is_not_a_click():
+    r = GestureRecognizer()
+    fist = hand(index=False)
+    fist[4] = (fist[8][0] + 0.01, fist[8][1] + 0.01, 0)   # thumb resting on the curled index
+    assert not any(r.update(fist, 0.95, i * 0.05, None).click for i in range(20))
+
+
+def test_scrolling_survives_a_single_non_scroll_frame():
+    r = GestureRecognizer()
+    for i in range(4):
+        r.update(hand(index=True, middle=True, oy=0.7 - 0.02 * i), 0.9, i * 0.05, None)
+    d = r.update(hand(), 0.9, 0.25, (10, 10))   # one noisy frame: still scrolling, no crash
+    assert d.posture == "scroll" and d.scroll == 0
+
+
+def test_single_noisy_frame_does_not_switch_move_to_scroll():
+    r = GestureRecognizer()
+    for i in range(5):
+        r.update(hand(), 0.95, i * 0.05, (100 + i * 100, 100))
+    assert r.update(hand(middle=True), 0.95, 0.3, (700, 100)).posture == "move"  # one frame only: still moving
+    assert r.update(hand(), 0.95, 0.35, (800, 100)).posture == "move"
+
+
+def test_calibration_settings_are_range_checked(tmp_path):
+    from backend.security.local_settings import LocalSettings
+    from backend.security.privacy import ConsentStore
+
+    ls = LocalSettings(ConsentStore(), tmp_path / "s.json")
+    ls.update("gesture_sensitivity", 2)          # whole number accepted for a float setting
+    assert ls.tuning()["gesture_sensitivity"] == 2.0
+    for k, v in (("gesture_sensitivity", 9.0), ("pinch_threshold", 0.01), ("click_cooldown_ms", 1.5), ("scroll_speed", True)):
+        with pytest.raises(ValueError):
+            ls.update(k, v)
 
 
 @settings(max_examples=300, deadline=None)

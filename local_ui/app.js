@@ -4,7 +4,7 @@ import { controlOf, splitWake } from './speech.js';
 
 const $ = (id) => document.getElementById(id);
 const txt = (el, s) => { el.textContent = s == null ? '' : String(s); };
-let csrf = null, ws = null, status = null, plan = null, pending = null;
+let csrf = null, ws = null, status = null, plan = null, pending = null, lastEngine = undefined;
 let awake = false, awakeTimer = null;
 
 async function api(path, method = 'GET', body) {
@@ -25,7 +25,7 @@ function log(line) {
 let backoff = 1000;
 function connect() {
   ws = new WebSocket(`ws://${location.host}/ws/events`);
-  ws.onopen = () => { send('hello', { csrf_token: csrf, role: 'dashboard' }); backoff = 1000; txt($('conn'), 'Connected'); $('conn').className = 'badge ok'; voiceStatus(recActive ? 'wake_listening' : 'off'); };
+  ws.onopen = () => { send('hello', { csrf_token: csrf, role: 'dashboard' }); backoff = 1000; txt($('conn'), 'Connected'); $('conn').className = 'badge ok'; if (speechMode !== 'backend') voiceStatus(recActive ? 'wake_listening' : 'off'); };
   ws.onclose = (e) => {
     txt($('conn'), 'Disconnected'); $('conn').className = 'badge bad';
     if (e.code === 4401 || e.code === 4403) { txt($('conn'), 'Session ended: reopen WhispHand'); return; }
@@ -42,16 +42,53 @@ function onMessage(m) {
     case 'permission_request': pending = { ...p, correlation_id: m.correlation_id || p.correlation_id }; openPerm(); break;
     case 'confirmation_resolved': if (pending && pending.confirmation_id === p.confirmation_id) closePerm(); log(`Approval ${p.outcome}`); break;
     case 'activity': log(p.message === 'busy' ? 'Busy: one task at a time' : String(p.message || '')); break;
-    case 'whisp_state': txt($('voiceState'), voiceLabel(p.state)); if (p.state === 'idle') setAwake(false); break;
+    case 'whisp_state': renderWhisp(p); if (p.state === 'idle') setAwake(false); break;
     case 'gesture_event': log(`Gesture: ${p.type === 'activate' ? 'pointing' : 'pinch click'}`); break;
     // x is null only when no hand is detected; "pause" with a position means a hand that is not pointing (e.g. a fist).
-    case 'cursor_state': txt($('gestureState'), p.x == null ? `No hand in view  ${p.fps} fps`
-      : `${p.state === 'pause' ? 'Hand detected (not pointing)' : p.state}${p.armed ? ' (armed)' : ' (not armed: cursor does not move)'}${p.locked ? ', clicks locked' : ''}  ${p.fps} fps`); break;
+    // x is null only when no hand is detected; "pause" with a position means a hand that is not pointing (palm, fist)
+    case 'cursor_state': {
+      const what = { move: 'Moving the cursor', pinch: 'Pinch (click)', scroll: 'Scrolling' }[p.state]
+        || ({ palm: 'Open palm: cursor paused', fist: 'Fist: cursor paused' }[p.hand] || 'Hand detected (not pointing)');
+      txt($('gestureState'), p.x == null ? `No hand in view · ${p.fps} fps`
+        : `${what}${p.armed ? '' : ' · not armed (cursor does not move)'}${p.locked ? ' · clicks locked' : ''} · ${p.fps} fps${p.infer_ms ? ` · ${p.infer_ms} ms` : ''}`);
+      break;
+    }
     case 'voice_event': txt($('partial'), p.transcript); if (p.is_final) log(`Heard: "${p.transcript}"`); break;
   }
 }
+// ---------- Whisp state: hero animation, mic label, short sounds ----------
+let whispState = 'idle', audioCtx = null;
+const MIC_LABEL = { idle: 'Hey Whisp', listening: 'Listening…', thinking: 'Thinking…', executing: 'Working…',
+  confirming: 'Waiting for approval', success: 'Done', error: 'Try again', blocked: 'Stopped' };
+function tone(freqs, dur = 0.12, gain = 0.05) {
+  try {
+    audioCtx = audioCtx || new AudioContext();
+    let t = audioCtx.currentTime;
+    for (const f of freqs) {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(gain, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.connect(g).connect(audioCtx.destination); o.start(t); o.stop(t + dur + 0.02); t += dur * 0.8;
+    }
+  } catch (_) { /* audio feedback is optional */ }
+}
+function renderWhisp(p) {
+  const prev = whispState; whispState = p.state || 'idle';
+  const hero = $('hero'); hero.dataset.state = whispState;
+  txt($('micLabel'), MIC_LABEL[whispState] || 'Hey Whisp');
+  txt($('voiceState'), p.caption || voiceLabel(whispState));
+  if (whispState === 'listening' && prev !== 'listening') {
+    hero.classList.remove('woke'); void hero.offsetWidth; hero.classList.add('woke');   // restart the pop animation
+    tone([660, 880]);
+  } else if (whispState === 'success' && prev !== 'success') tone([784, 1046], 0.14);
+  else if (whispState === 'error' && prev !== 'error') tone([330, 247], 0.16);
+  else if (whispState === 'confirming' && prev !== 'confirming') tone([587], 0.18);
+  if (whispState === 'idle') txt($('partial'), '');
+}
+
 // The idle label keeps the specific reason set by checkSpeech()/offerCloud() instead of a generic "unavailable".
-const voiceLabel = (s) => ({ idle: speechMode === 'local' ? 'Waiting for "Hey Whisp"'
+const voiceLabel = (s) => ({ idle: speechMode === 'backend' ? 'Say "Hey Whisp", or click the button'
+    : speechMode === 'local' ? 'Waiting for "Hey Whisp"'
     : speechMode === 'cloud' ? 'Hold "Hold to talk (cloud)" and speak (wake word needs on-device speech)'
     : (voiceHint || 'Voice unavailable (type commands below)'),
   listening: 'Listening…', thinking: 'Thinking…', executing: 'Working…', confirming: 'Waiting for your approval',
@@ -63,9 +100,27 @@ function renderStatus() {
   for (const k of ['camera_enabled', 'mic_enabled', 'wake_word_enabled', 'gesture_control_armed']) if ($(k)) $(k).checked = !!s[k];
   for (const el of document.querySelectorAll('[data-consent]')) el.checked = !!(status.consent || {})[el.dataset.consent];
   $('armedBadge').hidden = !s.gesture_control_armed;
+  const dis = status.gesture_disarm || {};
+  txt($('armState'), !s.gesture_control_armed && dis.reason
+    ? `Gesture control was turned off at ${new Date(dis.at * 1000).toLocaleTimeString()}: ${dis.reason}.` : '');
   const es = status.estop || {};
   $('estopBanner').hidden = !es.engaged;
   $('gesture_control_armed').disabled = !!es.engaged;
+  if (status.tool_mode) {
+    const live = status.tool_mode === 'live';
+    $('modeBadge').hidden = false; $('modeBadge').className = live ? 'badge warn' : 'badge';
+    txt($('modeBadge'), live ? 'Live desktop actions' : 'Simulated tools (nothing real is changed)');
+  }
+  for (const el of document.querySelectorAll('[data-tune]')) {
+    const k = el.dataset.tune;
+    if (s[k] !== undefined && document.activeElement !== el) { el.value = s[k]; txt($('o_' + k), s[k]); }
+  }
+  if (status.speech_engine !== lastEngine) { lastEngine = status.speech_engine; if (csrf) checkSpeech(); }
+  const vm = (status.modules || {}).voice || {};
+  if (speechMode === 'backend' && vm.state === 'error') txt($('voiceState'), vm.detail === 'mic_silent'
+    ? 'The microphone delivers no sound: check that it is not muted or blocked in Windows Settings > Privacy > Microphone.'
+    : `Microphone listener stopped (${vm.detail || 'error'})`);
+  if (speechMode === 'backend' && !s.mic_enabled) txt($('voiceState'), 'Microphone is off');
   const llm = (status.modules || {}).llm || {};
   if (llm.state === 'error' && !plan) txt($('taskError'), llm.detail === 'gemini_not_configured'
     ? 'Gemini is not configured: add GEMINI_API_KEY and GEMINI_MODEL to .env in the WhispHand folder, then restart.'
@@ -83,9 +138,18 @@ function renderStatus() {
 
 function renderPlan() {
   if (!plan) return;
-  txt($('taskGoal'), plan.goal ? `${plan.goal} — ${plan.status}` : plan.status);
+  // A step done by a simulated tool did NOT happen on this computer: say so instead of a plain "done".
+  const sim = (st) => !!(st.result && st.result.data && st.result.data.simulated);
+  const anySim = (plan.steps || []).some(sim);
+  const label = plan.status === 'completed' && anySim ? 'completed (simulated: nothing real was changed)' : plan.status;
+  txt($('taskGoal'), plan.goal ? `${plan.goal} — ${label}` : label);
   const ol = $('steps'); ol.replaceChildren();
-  for (const st of plan.steps || []) { const li = document.createElement('li'); li.className = st.status; txt(li, `${st.action} (${st.status})`); ol.appendChild(li); }
+  for (const st of plan.steps || []) {
+    const li = document.createElement('li'); li.className = st.status;
+    const err = st.result && st.result.error ? `: ${st.result.error.message}` : '';
+    txt(li, `${st.action} (${st.status}${sim(st) ? ', simulated, not actually done' : ''}${err})`);
+    ol.appendChild(li);
+  }
   txt($('taskError'), plan.error ? plan.error.message : '');
   $('cancelTask').hidden = ['completed', 'failed', 'cancelled'].includes(plan.status);
 }
@@ -205,11 +269,11 @@ function makeRec(local) {
 }
 
 function startListening() {
-  if (!$('mic_enabled').checked || speechMode !== 'local') return;
+  if (!$('mic_enabled').checked || speechMode !== 'local' || recActive) return;
   rec = makeRec(true); recActive = true;
   try { rec.start(); txt($('voiceState'), 'Waiting for "Hey Whisp"'); voiceStatus('wake_listening'); } catch (_) {}
 }
-function stopListening() { recActive = false; try { rec && rec.stop(); } catch (_) {} voiceStatus('off'); }
+function stopListening() { const was = recActive; recActive = false; try { rec && rec.stop(); } catch (_) {} if (was) voiceStatus('off'); }
 
 // Cloud recognition is push-to-talk only and needs both the consent and speech_mode=cloud_allowed (plan 8.x, voice-engine D7).
 function cloudAllowed() { return !!((status && status.consent || {}).cloud_speech && (status && status.settings || {}).speech_mode === 'cloud_allowed'); }
@@ -226,6 +290,16 @@ function offerCloud(prefix) {
 }
 
 async function checkSpeech() {
+  // The backend's offline listener owns the microphone when it runs: the page must not open a second recognizer.
+  if (status && status.speech_engine === 'local_vosk') {
+    speechMode = 'backend'; $('installSpeech').hidden = true; $('ptt').hidden = true;
+    stopListening();
+    setVoiceHint('Say "Hey Whisp", or click the button');
+    return;
+  }
+  if (status && (status.modules || {}).voice && status.modules.voice.state === 'error') {
+    log(`On-device listener: ${status.modules.voice.detail || 'error'} (falling back to browser speech)`);
+  }
   if (!SR) { speechMode = 'unavailable'; setVoiceHint('No speech recognition in this browser. Use Chrome, or type commands.'); voiceStatus('unavailable', 'unsupported_browser'); return; }
   let avail = 'unavailable';
   try { avail = SR.available ? await SR.available({ langs: ['en-US'], processLocally: true }) : 'unavailable'; } catch (_) {}
@@ -255,7 +329,10 @@ function wire() {
   };
   $('ptt').onpointerdown = () => { if (speechMode !== 'cloud') return; send('control', { action: 'wake' }); setAwake(true); rec = makeRec(false); try { rec.start(); } catch (_) {} };
   $('ptt').onpointerup = () => { try { rec && rec.stop(); } catch (_) {} };
-  $('wakeBtn').onclick = () => { send('control', { action: 'wake' }); setAwake(true); };
+  $('wakeBtn').onclick = () => {
+    if (whispState === 'listening') { send('control', { action: 'dismiss' }); setAwake(false); return; }
+    send('control', { action: 'wake' }); setAwake(true);
+  };
   $('dismissBtn').onclick = () => { send('control', { action: 'dismiss' }); setAwake(false); };
   $('typed').onsubmit = async (e) => {
     e.preventDefault();
@@ -275,9 +352,22 @@ function wire() {
     $(k).onchange = async (e) => {
       const r = await api('/api/settings', 'POST', { [k]: e.target.checked });
       if (r.status !== 200) { e.target.checked = !e.target.checked; log(`Setting refused (${r.status})`); }
-      if (k === 'mic_enabled') { e.target.checked ? checkSpeech() : stopListening(); }
+      if (k === 'mic_enabled' && speechMode !== 'backend') { e.target.checked ? checkSpeech() : stopListening(); }
     };
   }
+  const TUNE_DEFAULTS = { gesture_sensitivity: 1.6, gesture_smoothing: 0.5, pinch_threshold: 0.3, click_cooldown_ms: 400, scroll_speed: 1.0 };
+  for (const el of document.querySelectorAll('[data-tune]')) {
+    el.oninput = () => txt($('o_' + el.dataset.tune), el.value);
+    el.onchange = async () => {
+      const k = el.dataset.tune, v = Number(el.value);
+      const r = await api('/api/settings', 'POST', { [k]: k === 'click_cooldown_ms' ? Math.round(v) : v });
+      if (r.status !== 200) log(`Calibration refused (${r.status})`);
+    };
+  }
+  $('tuneReset').onclick = async () => {
+    const r = await api('/api/settings', 'POST', TUNE_DEFAULTS);
+    if (r.status === 200) log('Calibration reset to defaults'); else log(`Calibration refused (${r.status})`);
+  };
   for (const el of document.querySelectorAll('[data-consent]')) {
     el.onchange = async (e) => {
       const flag = el.dataset.consent, want = e.target.checked;

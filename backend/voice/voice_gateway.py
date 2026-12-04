@@ -23,9 +23,10 @@ WAKE_IDLE_S = 8.0
 
 class VoiceGateway:
     def __init__(self, bus: eb.EventBus, submit_voice: Callable[[VoiceEvent], Awaitable[Any]], settings, consent, estop,
-                 echo: Callable[[str, dict[str, Any]], Awaitable[None]], clock: Callable[[], float] = time.monotonic) -> None:
+                 echo: Callable[[str, dict[str, Any]], Awaitable[None]], clock: Callable[[], float] = time.monotonic,
+                 pointer: Callable[[str], Awaitable[bool]] | None = None) -> None:
         self._bus, self._submit, self._settings, self._consent, self._estop = bus, submit_voice, settings, consent, estop
-        self._echo, self._clock = echo, clock
+        self._echo, self._clock, self._pointer = echo, clock, pointer
         self._last_wake: float | None = None
         self._timer: asyncio.TimerHandle | None = None
         self.dropped: dict[str, int] = {}
@@ -47,6 +48,13 @@ class VoiceGateway:
             if self._timer:
                 self._timer.cancel()
             await self._bus.publish(eb.EVT_VOICE_CONTROL, {"signal": "dismiss"})
+
+    def end_session(self) -> None:
+        """The command of this wake session has finished: later speech needs "Hey Whisp" again (matches the ghost)."""
+        self._last_wake = None
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
 
     def _arm_timer(self) -> None:
         if self._timer:
@@ -79,6 +87,8 @@ class VoiceGateway:
         if not self.wake_active():
             return self._drop("no_wake_session")
         if not ev.is_final:
+            self._last_wake = self._clock()   # the user is still speaking: do not time out mid-sentence
+            self._arm_timer()
             await self._echo("voice_event", {"transcript": ev.transcript[:500], "is_final": False})
             return "relayed"
         if not ev.transcript.strip() or len(ev.transcript) > 500:
@@ -86,5 +96,7 @@ class VoiceGateway:
         self._last_wake = self._clock()  # activity extends the wake session
         self._arm_timer()
         await self._echo("voice_event", {"transcript": ev.transcript[:500], "is_final": True})
+        if self._pointer is not None and await self._pointer(ev.transcript):
+            return "pointer"   # spoken mouse control ("scroll down"): handled, never sent to Gemini
         await self._submit(ev)
         return "forwarded"

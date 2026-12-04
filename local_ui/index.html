@@ -9,44 +9,57 @@
 </head>
 <body data-app="whisphand-local">
 <header>
-  <div class="brand"><span class="logo" aria-hidden="true">👻</span> WhispHand</div>
+  <div class="brand">WhispHand</div>
   <div class="badges">
     <span id="conn" class="badge">Connecting…</span>
+    <span id="modeBadge" class="badge" hidden></span>
     <span id="armedBadge" class="badge warn" hidden>Gesture control armed</span>
   </div>
-  <button id="estop" class="estop" type="button">Emergency Stop</button>
+  <button id="estop" class="estop" type="button" title="Emergency stop (Ctrl+Alt+X)">Emergency Stop</button>
 </header>
 <div id="estopBanner" class="banner danger" role="alert" hidden>
   <span id="estopText">Emergency stop engaged.</span> <button id="estopReset" type="button">Reset</button>
 </div>
 <div id="browserBanner" class="banner" hidden></div>
+
+<section id="hero" class="hero" data-state="idle" aria-labelledby="heroTitle">
+  <div class="tile" aria-hidden="true">
+    <div class="halo"></div>
+    <svg class="ghost" viewBox="0 0 120 130">
+      <path class="gbody" d="M60 8C34 8 18 28 18 54v50c0 5 5 8 9 4l8-7 9 8c3 3 7 3 10 0l6-7 6 7c3 3 7 3 10 0l9-8 8 7c4 4 9 1 9-4V54C102 28 86 8 60 8z"/>
+      <ellipse class="eye" cx="47" cy="56" rx="5.5" ry="7.5"/>
+      <ellipse class="eye" cx="73" cy="56" rx="5.5" ry="7.5"/>
+      <path class="mouth" d="M53 76q7 5 14 0"/>
+    </svg>
+    <div class="shadow"></div>
+    <div class="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+    <div class="dots"><i></i><i></i><i></i></div>
+  </div>
+  <h1 id="heroTitle">Hey Whisp</h1>
+  <button id="wakeBtn" class="mic" type="button" aria-describedby="voiceState">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
+    <span id="micLabel">Hey Whisp</span>
+  </button>
+  <p class="subtitle">Your little desktop companion.</p>
+  <p class="state" id="voiceState" aria-live="polite">Starting…</p>
+  <p class="partial" id="partial" aria-live="polite"></p>
+  <div class="row center">
+    <button id="installSpeech" type="button" hidden>Download on-device speech</button>
+    <button id="ptt" type="button" hidden>Hold to talk (cloud)</button>
+    <button id="dismissBtn" class="link" type="button">Dismiss</button>
+  </div>
+</section>
+
 <main>
   <section class="card" aria-labelledby="h-voice">
-    <h2 id="h-voice">Voice</h2>
-    <p class="state" id="voiceState">Starting…</p>
-    <p class="hint">Say <strong>"Hey Whisp"</strong>, then your request. Say "stop" to cancel, "emergency stop" to halt everything, "go away" to dismiss.</p>
-    <p class="partial" id="partial" aria-live="polite"></p>
-    <div class="row">
-      <button id="installSpeech" type="button" hidden>Download on-device speech</button>
-      <button id="ptt" type="button" hidden>Hold to talk (cloud)</button>
-      <button id="wakeBtn" type="button">Wake Whisp</button>
-      <button id="dismissBtn" type="button">Dismiss</button>
-    </div>
+    <h2 id="h-voice">Command</h2>
+    <p class="hint">Say <strong>"Hey Whisp"</strong>, then your request, or type it. "stop" cancels, "emergency stop" halts everything, "go away" dismisses. Voice can never approve.</p>
     <form id="typed" class="row">
       <label class="sr" for="typedText">Type a command</label>
-      <input id="typedText" maxlength="500" placeholder="Or type a command, e.g. draft an email to my professor" autocomplete="off">
-      <button type="submit">Run</button>
+      <input id="typedText" maxlength="500" placeholder="e.g. draft an email to my professor" autocomplete="off">
+      <button type="submit" class="primary">Run</button>
     </form>
-  </section>
-
-  <section class="card" aria-labelledby="h-gesture">
-    <h2 id="h-gesture">Gesture</h2>
-    <p class="state" id="gestureState">—</p>
-    <p class="hint">Point with your index finger and hold still ~0.6 s to select. Pinch thumb and index to click (only when armed).</p>
-    <div class="toggles">
-      <label><input type="checkbox" id="camera_enabled"> Camera</label>
-      <label><input type="checkbox" id="gesture_control_armed"> Arm gesture mouse control</label>
-    </div>
+    <p class="hint">Spoken mouse control (needs gesture control armed): "scroll down", "move my cursor to the top right", "click", "select this", "open this".</p>
   </section>
 
   <section class="card" aria-labelledby="h-task">
@@ -55,6 +68,41 @@
     <ol id="steps" class="steps"></ol>
     <p id="taskError" class="error"></p>
     <button id="cancelTask" type="button" hidden>Cancel task</button>
+  </section>
+
+  <section class="card" aria-labelledby="h-gesture">
+    <h2 id="h-gesture">Gesture</h2>
+    <p class="state" id="gestureState">—</p>
+    <ul class="legend">
+      <li><b>☝ Index finger</b> move the cursor</li><li><b>🤏 Pinch</b> click</li><li><b>✌ Two fingers</b> scroll (move up / down)</li>
+      <li><b>🖐 Open palm</b> pause the cursor</li><li><b>✊ Fist (hold 1 s)</b> pause gesture control</li>
+      <li><b>Point and hold ~0.6 s</b> select for "reply to this"</li>
+    </ul>
+    <div class="toggles">
+      <label><input type="checkbox" id="camera_enabled"> Camera</label>
+      <label><input type="checkbox" id="gesture_control_armed"> Arm gesture mouse control</label>
+    </div>
+    <p id="armState" class="hint" aria-live="polite"></p>
+  </section>
+
+  <section class="card" aria-labelledby="h-cal">
+    <h2 id="h-cal">Calibrate</h2>
+    <div class="sliders">
+      <label>Sensitivity <output id="o_gesture_sensitivity"></output>
+        <input type="range" data-tune="gesture_sensitivity" min="1" max="3" step="0.1"></label>
+      <span class="hint">Higher = smaller hand movements reach the screen edges.</span>
+      <label>Smoothing <output id="o_gesture_smoothing"></output>
+        <input type="range" data-tune="gesture_smoothing" min="0" max="1" step="0.05"></label>
+      <span class="hint">Lower = more direct, higher = steadier.</span>
+      <label>Pinch threshold <output id="o_pinch_threshold"></output>
+        <input type="range" data-tune="pinch_threshold" min="0.15" max="0.5" step="0.01"></label>
+      <span class="hint">Higher = a looser pinch counts as a click.</span>
+      <label>Click cooldown (ms) <output id="o_click_cooldown_ms"></output>
+        <input type="range" data-tune="click_cooldown_ms" min="150" max="2000" step="50"></label>
+      <label>Scroll speed <output id="o_scroll_speed"></output>
+        <input type="range" data-tune="scroll_speed" min="0.2" max="5" step="0.1"></label>
+    </div>
+    <button id="tuneReset" type="button">Reset to defaults</button>
   </section>
 
   <section class="card" aria-labelledby="h-sec">
